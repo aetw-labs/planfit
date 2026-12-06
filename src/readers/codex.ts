@@ -10,6 +10,7 @@ const CODEX_NEEDLES = [
   Buffer.from('"token_count"'),
   Buffer.from('"turn_context"'),
   Buffer.from('"session_meta"'),
+  Buffer.from('"task_started"'),
 ] as const;
 
 function defaultCodexSessionDirs(): string[] {
@@ -90,6 +91,10 @@ export function readCodexUsage(options: ReadLogsOptions): UsageEvent[] {
     let currentSessionId = sessionFallback;
     let currentModel = "gpt-6.2-sol";
     let prevCumulativeTotalTokens = -1;
+    // A task_started event follows each user message, except in subagent threads
+    // (such as automatic reviews), which the user never typed into.
+    let isSubagent = false;
+    let pendingUserMessage = true;
 
     scanJsonlMatchingLines(filePath, CODEX_NEEDLES, (line) => {
       let row: Record<string, unknown>;
@@ -106,6 +111,8 @@ export function readCodexUsage(options: ReadLogsOptions): UsageEvent[] {
           : undefined;
 
       if (rowType === "session_meta" && payload) {
+        isSubagent =
+          typeof payload.source === "object" && payload.source !== null;
         if (typeof payload.id === "string" && payload.id.length > 0) {
           currentSessionId = payload.id;
         }
@@ -119,6 +126,11 @@ export function readCodexUsage(options: ReadLogsOptions): UsageEvent[] {
         if (typeof payload.model === "string" && payload.model.length > 0) {
           currentModel = payload.model;
         }
+        return;
+      }
+
+      if (rowType === "event_msg" && payload?.type === "task_started") {
+        pendingUserMessage = true;
         return;
       }
 
@@ -174,10 +186,17 @@ export function readCodexUsage(options: ReadLogsOptions): UsageEvent[] {
         lastUsage.reasoning_output_tokens
       );
 
-      const uncachedInput = Math.max(0, rawInput - cachedInput);
+      const cacheCreationTokens = Math.min(
+        Math.max(0, rawInput - cachedInput),
+        asNonNegInt(lastUsage.cache_write_input_tokens)
+      );
+      const uncachedInput = Math.max(
+        0,
+        rawInput - cachedInput - cacheCreationTokens
+      );
       const cacheReadTokens = Math.min(rawInput, cachedInput);
 
-      if (uncachedInput === 0 && cacheReadTokens === 0 && outputTokens === 0) {
+      if (rawInput === 0 && outputTokens === 0) {
         return;
       }
 
@@ -190,10 +209,13 @@ export function readCodexUsage(options: ReadLogsOptions): UsageEvent[] {
 
       const { family, costUSD } = computeTurnApiCostUSD(model, "gpt", {
         inputTokens: uncachedInput,
-        cacheCreationTokens: 0,
+        cacheCreationTokens,
         cacheReadTokens,
         outputTokens,
       });
+
+      const startsUserMessage = pendingUserMessage && !isSubagent;
+      pendingUserMessage = false;
 
       events.push({
         agent: "codex",
@@ -203,11 +225,12 @@ export function readCodexUsage(options: ReadLogsOptions): UsageEvent[] {
         model,
         modelFamily: family,
         inputTokens: uncachedInput,
-        cacheCreationTokens: 0,
+        cacheCreationTokens,
         cacheReadTokens,
         outputTokens,
         reasoningOutputTokens,
         apiCostUSD: costUSD,
+        startsUserMessage,
       });
     });
   }

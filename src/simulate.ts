@@ -3,7 +3,9 @@ import type {
   FlattenedCodingPlan,
   LimitWindow,
 } from "coding-plans";
+import { glmCreditsFor } from "./pricing/glm-credits.js";
 import {
+  computeCreditBreaches,
   computeMonthlyUsdCapBreaches,
   computeRollingTurnBreaches,
   type UsageProfile,
@@ -12,6 +14,7 @@ import {
 export type PlanFitVerdictKind =
   | "cheapest_fit"
   | "fits"
+  | "likely_fits"
   | "borderline"
   | "too_small"
   | "limit_not_published"
@@ -113,7 +116,19 @@ function evaluatePublishedPlan(
     };
   }
 
-  // 2. Check rolling message caps (e.g. Codex Plus 17-180 messages / 5h)
+  const base = {
+    planId: plan.id,
+    toolId: plan.toolId,
+    toolName: plan.toolName,
+    planName: plan.plan,
+    displayName,
+    priceMonthlyUSD: plan.priceMonthlyUSD,
+    priceLabel,
+  };
+
+  // 2. Message estimates (Codex Plus: 17-180 messages / 5h). Vendors count
+  // messages the user sends, not model calls. The range is the vendor's own
+  // estimate and a separate weekly cap is unpublished, so this is never a firm fit.
   const msgWin = plan.limits.windows.find(
     (w: LimitWindow) =>
       w.kind === "rolling" &&
@@ -125,93 +140,69 @@ function evaluatePublishedPlan(
     const hours = msgWin.hours ?? 5;
     const minCap = msgWin.minAmount ?? msgWin.amount;
     const maxCap = msgWin.maxAmount ?? msgWin.amount;
+    const messages = profile.events.filter((e) => e.startsUserMessage);
+    const strict = computeRollingTurnBreaches(messages, hours, minCap);
+    const generous = computeRollingTurnBreaches(messages, hours, maxCap);
+    const detail = `peak ${strict.peakCount} msgs/${hours}h, est. ${minCap}–${maxCap}`;
 
-    const strictCheck = computeRollingTurnBreaches(profile.events, hours, minCap);
-    const generousCheck = computeRollingTurnBreaches(profile.events, hours, maxCap);
-
-    if (strictCheck.breachDays.length === 0) {
+    if (strict.breachDays.length === 0) {
       return {
-        planId: plan.id,
-        toolId: plan.toolId,
-        toolName: plan.toolName,
-        planName: plan.plan,
-        displayName,
-        priceMonthlyUSD: plan.priceMonthlyUSD,
-        priceLabel,
-        limitStatus: `never (peak ${strictCheck.peakCount}/${minCap} turns in ${hours}h)`,
-        verdict: "fits",
+        ...base,
+        limitStatus: `unlikely (${detail})`,
+        verdict: "likely_fits",
         hitDaysCount: 0,
         published: true,
       };
     }
-
-    if (generousCheck.breachDays.length > 0) {
-      return {
-        planId: plan.id,
-        toolId: plan.toolId,
-        toolName: plan.toolName,
-        planName: plan.plan,
-        displayName,
-        priceMonthlyUSD: plan.priceMonthlyUSD,
-        priceLabel,
-        limitStatus: `on ${generousCheck.breachDays.length} of ${profile.days} days (peak ${generousCheck.peakCount} turns/${hours}h)`,
-        verdict: "too_small",
-        hitDaysCount: generousCheck.breachDays.length,
-        published: true,
-      };
-    }
-
+    const tooSmall = generous.breachDays.length > 0;
+    const hitDaysCount = (tooSmall ? generous : strict).breachDays.length;
     return {
-      planId: plan.id,
-      toolId: plan.toolId,
-      toolName: plan.toolName,
-      planName: plan.plan,
-      displayName,
-      priceMonthlyUSD: plan.priceMonthlyUSD,
-      priceLabel,
-      limitStatus: `on ${strictCheck.breachDays.length} days if ${minCap}/${hours}h cap (peak ${strictCheck.peakCount}; range ${minCap}–${maxCap})`,
-      verdict: "borderline",
-      hitDaysCount: strictCheck.breachDays.length,
+      ...base,
+      limitStatus: `${tooSmall ? "on" : "up to"} ${hitDaysCount} of ${profile.days} days (${detail})`,
+      verdict: tooSmall ? "too_small" : "borderline",
+      hitDaysCount,
       published: true,
     };
   }
 
-  // 3. Plans with published credit numbers where vendor does not publish tokens-per-credit (GLM, Qwen)
-  const creditWins = plan.limits.windows.filter(
-    (w: LimitWindow) => w.unit === "credits" && typeof w.amount === "number"
-  );
-  if (creditWins.length > 0) {
-    // Lower bound check: 1 turn consumes at least 1 credit.
-    for (const w of creditWins) {
-      const cap = w.amount as number;
-      if (w.kind === "rolling" && w.hours) {
-        const check = computeRollingTurnBreaches(profile.events, w.hours, cap);
-        if (check.breachDays.length > 0) {
-          return {
-            planId: plan.id,
-            toolId: plan.toolId,
-            toolName: plan.toolName,
-            planName: plan.plan,
-            displayName,
-            priceMonthlyUSD: plan.priceMonthlyUSD,
-            priceLabel,
-            limitStatus: `on ${check.breachDays.length} of ${profile.days} days (>${cap} turns/${w.hours}h)`,
-            verdict: "too_small",
-            hitDaysCount: check.breachDays.length,
-            published: true,
-          };
-        }
-      }
-    }
-
+  // 3. GLM credits: Z.ai publishes the token-to-credit formula.
+  const creditCap = (kind: LimitWindow["kind"]) =>
+    plan.limits.windows.find((w) => w.kind === kind && w.unit === "credits");
+  const rollingCap = creditCap("rolling");
+  const weeklyCap = creditCap("weekly");
+  if (
+    plan.toolId === "glm-coding-plan" &&
+    typeof rollingCap?.amount === "number" &&
+    typeof weeklyCap?.amount === "number"
+  ) {
+    const { hitDays, peakRolling, peakWeekly } = computeCreditBreaches(
+      profile.events,
+      glmCreditsFor,
+      {
+        hours: rollingCap.hours ?? 5,
+        rolling: rollingCap.amount,
+        weekly: weeklyCap.amount,
+      },
+      sinceMs
+    );
+    const peakPct = Math.round(
+      Math.max(peakRolling / rollingCap.amount, peakWeekly / weeklyCap.amount) *
+        100
+    );
+    const fits = hitDays.length === 0;
     return {
-      planId: plan.id,
-      toolId: plan.toolId,
-      toolName: plan.toolName,
-      planName: plan.plan,
-      displayName,
-      priceMonthlyUSD: plan.priceMonthlyUSD,
-      priceLabel,
+      ...base,
+      limitStatus: `${fits ? "never" : `on ${hitDays.length} of ${profile.days} days`} (peak ${peakPct}%, on GLM-5.4)`,
+      verdict: fits ? "fits" : "too_small",
+      hitDaysCount: hitDays.length,
+      published: true,
+    };
+  }
+
+  // 4. Credits without a published token conversion (Qwen).
+  if (plan.limits.windows.some((w) => w.unit === "credits")) {
+    return {
+      ...base,
       limitStatus: `limit not published in tokens (${plan.limits.text})`,
       verdict: "limit_not_published",
       hitDaysCount: 0,
@@ -240,6 +231,8 @@ function verdictLabelFor(verdict: PlanFitVerdictKind): string {
       return "✅ cheapest fit";
     case "fits":
       return "✅ fits";
+    case "likely_fits":
+      return "✅ likely fits";
     case "borderline":
       return "⚠️ borderline";
     case "too_small":
@@ -267,7 +260,7 @@ export function simulatePlans(
           ? ((profile.totals.uncachedInputTokens + profile.totals.cacheCreationTokens) /
               1_000_000 *
               0.3 +
-              (profile.totals.cacheReadTokens / 1_000_000) * 0.03 +
+              (profile.totals.cacheReadTokens / 1_000_000) * 0.006 +
               (profile.totals.outputTokens / 1_000_000) * 1.2) *
             monthScale
           : plan.toolId === "openrouter"
@@ -361,10 +354,11 @@ export function simulatePlans(
   const rankOrder: Record<PlanFitVerdictKind, number> = {
     cheapest_fit: 0,
     fits: 1,
-    borderline: 2,
-    too_small: 3,
-    limit_not_published: 4,
-    reference: 5,
+    likely_fits: 2,
+    borderline: 3,
+    too_small: 4,
+    limit_not_published: 5,
+    reference: 6,
   };
 
   evaluations.sort((a, b) => {

@@ -14,6 +14,11 @@ import {
   simulatePlans,
 } from "../src/index.js";
 import { parseCliArgs } from "../src/cli.js";
+import {
+  computeTurnApiCostUSD,
+  resolveModelRate,
+} from "../src/pricing/api-rates.js";
+import type { UsageEvent } from "../src/types.js";
 
 const fixturesDir = fileURLToPath(new URL("./fixtures", import.meta.url));
 const sinceMs = Date.parse("2026-11-15T00:00:00.000Z");
@@ -77,6 +82,147 @@ describe("Codex log reader", () => {
   });
 });
 
+function makeEvent(timestampMs: number, startsUserMessage: boolean): UsageEvent {
+  return {
+    agent: "codex",
+    sessionId: "s",
+    timestampMs,
+    day: new Date(timestampMs).toISOString().slice(0, 10),
+    model: "gpt-6.2-sol",
+    modelFamily: "gpt",
+    inputTokens: 0,
+    cacheCreationTokens: 0,
+    cacheReadTokens: 0,
+    outputTokens: 1,
+    reasoningOutputTokens: 0,
+    apiCostUSD: 0,
+    startsUserMessage,
+  };
+}
+
+describe("User message detection", () => {
+  it("ignores tool results, meta rows and subagent rows in Claude Code logs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "planfit-msgs-"));
+    const ts = "2026-12-05T00:00:00Z";
+    const user = (extra: object, content: unknown = "hi") => ({
+      type: "user",
+      timestamp: ts,
+      message: { role: "user", content },
+      ...extra,
+    });
+    const reply = (id: string) => ({
+      type: "assistant",
+      timestamp: ts,
+      requestId: id,
+      message: {
+        id,
+        role: "assistant",
+        model: "claude-opus-5-5",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      },
+    });
+    const rows = [
+      user({ origin: { kind: "human" } }),
+      reply("a"),
+      user({}, [{ type: "tool_result", content: "ok" }]),
+      reply("b"),
+      user({ isMeta: true }),
+      reply("c"),
+      user({ origin: { kind: "task-notification" } }),
+      reply("d"),
+      user({ isSidechain: true }),
+      reply("e"),
+      user({}, "older log without an origin field"),
+      reply("f"),
+    ];
+    try {
+      writeFileSync(
+        join(dir, "s.jsonl"),
+        rows.map((r) => JSON.stringify(r)).join("\n") + "\n"
+      );
+      const events = readClaudeCodeUsage({ sinceMs, untilMs, dirs: [dir] });
+      expect(events.map((e) => e.startsUserMessage)).toEqual([
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores Codex subagent threads such as automatic reviews", () => {
+    const dir = mkdtempSync(join(tmpdir(), "planfit-codex-"));
+    const ts = "2026-12-05T00:00:00Z";
+    const session = (id: string, source: unknown) =>
+      [
+        { type: "session_meta", timestamp: ts, payload: { id, source } },
+        { type: "event_msg", timestamp: ts, payload: { type: "task_started" } },
+        {
+          type: "event_msg",
+          timestamp: ts,
+          payload: {
+            type: "token_count",
+            info: {
+              last_token_usage: { input_tokens: 10, output_tokens: 1 },
+              total_token_usage: { total_tokens: 11 },
+            },
+          },
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n";
+    try {
+      writeFileSync(join(dir, "rollout-1.jsonl"), session("typed", "cli"));
+      writeFileSync(
+        join(dir, "rollout-2.jsonl"),
+        session("review", { subagent: "review" })
+      );
+      const events = readCodexUsage({ sinceMs, untilMs, dirs: [dir] });
+      expect(events).toHaveLength(2);
+      expect(
+        events.filter((e) => e.startsUserMessage).map((e) => e.sessionId)
+      ).toEqual(["typed"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("API rates", () => {
+  it.each([
+    ["claude-fable-5-2", 8, 0.2, 40],
+    ["claude-opus-5-5", 4, 0.2, 20],
+    ["claude-opus-5", 5, 0.5, 25],
+    ["claude-opus-4-8", 5, 0.5, 25],
+    ["claude-opus-4-1-20250805", 15, 1.5, 75],
+    ["claude-sonnet-5-5", 2, 0.1, 10],
+    ["claude-haiku-4-5-20251001", 1, 0.1, 5],
+    ["gpt-6.2-astra", 8, 0.4, 40],
+    ["gpt-6.2-sol", 2, 0.1, 10],
+    ["glm-5.4", 1.4, 0.26, 4.4],
+  ])("prices %s", (model, input, cacheRead, output) => {
+    const rate = resolveModelRate(model, "claude");
+    expect(rate.inputPerMTok).toBe(input);
+    expect(rate.cacheReadPerMTok).toBe(cacheRead);
+    expect(rate.outputPerMTok).toBe(output);
+  });
+
+  it("charges 1-hour cache writes at 2x input", () => {
+    const { costUSD } = computeTurnApiCostUSD("claude-opus-5-5", "claude", {
+      inputTokens: 0,
+      cacheCreationTokens: 2_000_000,
+      cacheCreation1hTokens: 1_000_000,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+    });
+    expect(costUSD).toBeCloseTo(5 + 8);
+  });
+});
+
 describe("Simulator, terminal table, and offline PNG card", () => {
   it("replays usage against coding-plans and generates table + 1200x630 PNG card", async () => {
     const cc = readClaudeCodeUsage({
@@ -114,6 +260,36 @@ describe("Simulator, terminal table, and offline PNG card", () => {
     expect(png.subarray(0, 4).toString("hex")).toBe("89504e47");
     expect(png.readUInt32BE(16)).toBe(1200);
     expect(png.readUInt32BE(20)).toBe(630);
+  });
+
+  it("counts messages the user sent, not model calls, against Codex Plus", () => {
+    const at = Date.parse("2026-12-01T10:00:00.000Z");
+    const codexPlus = (messages: number, callsPerMessage: number) => {
+      const events = Array.from(
+        { length: messages * callsPerMessage },
+        (_, i) => makeEvent(at + i * 1000, i % callsPerMessage === 0)
+      );
+      const profile = buildUsageProfile(events, { days: 30, sinceMs, untilMs });
+      return simulatePlans(dataset, profile, sinceMs).evaluations.find(
+        (e) => e.planId === "codex-plus"
+      );
+    };
+    // 10 messages that trigger 300 model calls stay under the 17-180 estimate.
+    expect(codexPlus(10, 30)?.verdict).toBe("likely_fits");
+    expect(codexPlus(30, 2)?.verdict).toBe("borderline");
+    expect(codexPlus(200, 1)?.verdict).toBe("too_small");
+  });
+
+  it("simulates GLM rolling and weekly credits", () => {
+    const at = Date.parse("2026-12-01T12:00:00.000Z");
+    const heavy = { ...makeEvent(at, true), outputTokens: 3_000_000 };
+    const profile = buildUsageProfile([heavy], { days: 30, sinceMs, untilMs });
+    const glm = simulatePlans(dataset, profile, sinceMs).evaluations.filter(
+      (e) => e.toolId === "glm-coding-plan"
+    );
+    // 3M output x 16 / 10,000, halved off-peak = 2,400 credits: over Lite's 2,000.
+    expect(glm.find((e) => e.planName === "Lite")?.verdict).toBe("too_small");
+    expect(glm.find((e) => e.planName === "Pro")?.verdict).toBe("fits");
   });
 
   it("parses CLI flags cleanly", () => {

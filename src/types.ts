@@ -22,11 +22,16 @@ export interface UsageEvent {
   reasoningOutputTokens: number;
   /** Estimated pay-as-you-go API cost for this event in USD */
   apiCostUSD: number;
+  /** True on the first model call after a message the user sent */
+  startsUserMessage: boolean;
 }
 
 export interface AgentSummary {
   agent: AgentKind;
   sessions: number;
+  /** Messages the user sent (what vendors count) */
+  userMessages: number;
+  /** Model calls (one message can trigger dozens) */
   turns: number;
   /** Total input tokens including cached + cache creation (matches ccusage input view + breakdown) */
   totalInputTokens: number;

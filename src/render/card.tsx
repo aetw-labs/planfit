@@ -60,6 +60,8 @@ function cleanVerdictBadge(verdict: SimulationReport["evaluations"][number]["ver
       return { text: "CHEAPEST FIT", bg: "#064e3b", fg: "#6ee7b7" };
     case "fits":
       return { text: "FITS", bg: "#14532d", fg: "#86efac" };
+    case "likely_fits":
+      return { text: "LIKELY FITS", bg: "#14532d", fg: "#86efac" };
     case "borderline":
       return { text: "BORDERLINE", bg: "#78350f", fg: "#fcd34d" };
     case "too_small":
@@ -140,7 +142,7 @@ export async function renderUsageCardPng(
           <div
             style={{
               display: "flex",
-              fontSize: "34px",
+              fontSize: "26px",
               fontWeight: 700,
               color: "#fafafa",
               marginTop: "6px",
@@ -152,6 +154,7 @@ export async function renderUsageCardPng(
         <div
           style={{
             display: "flex",
+            flexShrink: 0,
             padding: "10px 18px",
             backgroundColor: "#18181b",
             border: "1px solid #3f3f46",

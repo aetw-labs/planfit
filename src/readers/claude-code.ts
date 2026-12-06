@@ -14,7 +14,23 @@ export interface ReadLogsOptions {
 
 const NEEDLE_USAGE = Buffer.from('"usage"');
 const NEEDLE_ASSISTANT = Buffer.from('"assistant"');
-const CLAUDE_NEEDLES = [NEEDLE_USAGE, NEEDLE_ASSISTANT] as const;
+const NEEDLE_USER = Buffer.from('"type":"user"');
+const CLAUDE_NEEDLES = [NEEDLE_USAGE, NEEDLE_ASSISTANT, NEEDLE_USER] as const;
+
+/** True for messages a person typed, not tool results, hooks or subagent prompts. */
+function isUserMessage(row: Record<string, unknown>): boolean {
+  if (row.type !== "user") return false;
+  if (row.isSidechain || row.isMeta || row.isCompactSummary) return false;
+  const origin = row.origin as { kind?: unknown } | undefined;
+  if (origin && typeof origin === "object") return origin.kind === "human";
+  // Logs without an origin field: skip tool results and <command-...> wrappers.
+  const content = (row.message as { content?: unknown } | undefined)?.content;
+  if (typeof content === "string") return !content.startsWith("<");
+  return (
+    Array.isArray(content) &&
+    !content.some((b: { type?: unknown }) => b?.type === "tool_result")
+  );
+}
 
 function defaultClaudeProjectDirs(): string[] {
   const envVal = process.env.CLAUDE_CONFIG_DIR?.trim();
@@ -103,8 +119,12 @@ export function readClaudeCodeUsage(options: ReadLogsOptions): UsageEvent[] {
     }
 
     const sessionFallback = basename(filePath, ".jsonl");
+    let pendingUserMessage = false;
 
     scanJsonlMatchingLines(filePath, CLAUDE_NEEDLES, (line) => {
+      // Tool results are the bulk of the log and never carry usage: skip parsing.
+      if (line.includes('"type":"tool_result"')) return;
+
       let row: Record<string, unknown>;
       try {
         row = JSON.parse(line) as Record<string, unknown>;
@@ -113,6 +133,10 @@ export function readClaudeCodeUsage(options: ReadLogsOptions): UsageEvent[] {
       }
 
       const rowType = row.type;
+      if (rowType === "user") {
+        if (isUserMessage(row)) pendingUserMessage = true;
+        return;
+      }
       const message =
         row.message && typeof row.message === "object"
           ? (row.message as Record<string, unknown>)
@@ -154,6 +178,13 @@ export function readClaudeCodeUsage(options: ReadLogsOptions): UsageEvent[] {
 
       const inputTokens = asNonNegInt(usage.input_tokens);
       const cacheCreationTokens = asNonNegInt(usage.cache_creation_input_tokens);
+      const cacheCreation1hTokens = Math.min(
+        cacheCreationTokens,
+        asNonNegInt(
+          (usage.cache_creation as Record<string, unknown> | undefined)
+            ?.ephemeral_1h_input_tokens
+        )
+      );
       const cacheReadTokens = asNonNegInt(usage.cache_read_input_tokens);
       const outputTokens = asNonNegInt(usage.output_tokens);
 
@@ -174,9 +205,13 @@ export function readClaudeCodeUsage(options: ReadLogsOptions): UsageEvent[] {
       const { family, costUSD } = computeTurnApiCostUSD(model, "claude", {
         inputTokens,
         cacheCreationTokens,
+        cacheCreation1hTokens,
         cacheReadTokens,
         outputTokens,
       });
+
+      const startsUserMessage = pendingUserMessage && !row.isSidechain;
+      if (startsUserMessage) pendingUserMessage = false;
 
       const event: UsageEvent = {
         agent: "claude-code",
@@ -191,6 +226,7 @@ export function readClaudeCodeUsage(options: ReadLogsOptions): UsageEvent[] {
         outputTokens,
         reasoningOutputTokens: 0,
         apiCostUSD: costUSD,
+        startsUserMessage,
       };
 
       const msgId = typeof message?.id === "string" ? message.id : "";
@@ -212,9 +248,11 @@ export function readClaudeCodeUsage(options: ReadLogsOptions): UsageEvent[] {
             prev.cacheReadTokens +
             prev.outputTokens
           : -1;
-        if (!prev || eventTotal >= prevTotal) {
-          deduped.set(dedupeKey, event);
-        }
+        // Streamed rows repeat a message: keep the flag from whichever had it.
+        const starts = event.startsUserMessage || !!prev?.startsUserMessage;
+        const kept = !prev || eventTotal >= prevTotal ? event : prev;
+        kept.startsUserMessage = starts;
+        deduped.set(dedupeKey, kept);
       }
     });
   }
