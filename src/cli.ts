@@ -117,7 +117,7 @@ async function run(): Promise<void> {
   }
   if (opts.version) {
     console.log(
-      `planfit v0.1.0 (coding-plans v${bundledDataset.version}, verified ${bundledDataset.verifiedOn})`
+      `planfit v0.1.1 (coding-plans v${bundledDataset.version}, verified ${bundledDataset.verifiedOn})`
     );
     return;
   }
