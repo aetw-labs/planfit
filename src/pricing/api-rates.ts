@@ -12,144 +12,66 @@ export interface ModelApiRate {
   outputPerMTok: number;
 }
 
+function rate(
+  family: ModelFamily,
+  inputPerMTok: number,
+  cacheWritePerMTok: number,
+  cacheReadPerMTok: number,
+  outputPerMTok: number
+): ModelApiRate {
+  return {
+    family,
+    inputPerMTok,
+    cacheWritePerMTok,
+    cacheReadPerMTok,
+    outputPerMTok,
+  };
+}
+
 /**
- * Official API list prices per 1M tokens (verified 2026-12-06 from Anthropic,
- * OpenAI, Z.ai, Moonshot, Alibaba, and DeepSeek documentation).
+ * API list prices per 1M tokens, checked 2026-12-06 against vendor pricing
+ * pages and models.dev. First match wins, so specific versions come first.
+ * Long-context surcharges and batch discounts are not modeled.
  */
 const RATES: Array<{ match: RegExp; rate: ModelApiRate }> = [
-  // Anthropic Claude 5.x / 4.x / 3.x
-  {
-    match: /claude-opus-5/i,
-    rate: {
-      family: "claude",
-      inputPerMTok: 4.0,
-      cacheWritePerMTok: 5.0,
-      cacheReadPerMTok: 0.2,
-      outputPerMTok: 20.0,
-    },
-  },
-  {
-    match: /claude-opus-4-5|claude-opus-4\.5/i,
-    rate: {
-      family: "claude",
-      inputPerMTok: 5.0,
-      cacheWritePerMTok: 6.25,
-      cacheReadPerMTok: 0.5,
-      outputPerMTok: 25.0,
-    },
-  },
-  {
-    match: /claude.*opus/i,
-    rate: {
-      family: "claude",
-      inputPerMTok: 15.0,
-      cacheWritePerMTok: 18.75,
-      cacheReadPerMTok: 1.5,
-      outputPerMTok: 75.0,
-    },
-  },
-  {
-    match: /claude-sonnet-5|claude-fable-5/i,
-    rate: {
-      family: "claude",
-      inputPerMTok: 2.0,
-      cacheWritePerMTok: 2.5,
-      cacheReadPerMTok: 0.2,
-      outputPerMTok: 10.0,
-    },
-  },
-  {
-    match: /claude.*sonnet/i,
-    rate: {
-      family: "claude",
-      inputPerMTok: 3.0,
-      cacheWritePerMTok: 3.75,
-      cacheReadPerMTok: 0.3,
-      outputPerMTok: 15.0,
-    },
-  },
-  {
-    match: /claude-haiku-5/i,
-    rate: {
-      family: "claude",
-      inputPerMTok: 0.1,
-      cacheWritePerMTok: 0.125,
-      cacheReadPerMTok: 0.01,
-      outputPerMTok: 0.5,
-    },
-  },
-  {
-    match: /claude.*haiku/i,
-    rate: {
-      family: "claude",
-      inputPerMTok: 0.8,
-      cacheWritePerMTok: 1.0,
-      cacheReadPerMTok: 0.08,
-      outputPerMTok: 4.0,
-    },
-  },
-  // OpenAI GPT-6 / GPT-5 / Codex / o-series
-  {
-    match: /gpt-6.*astra/i,
-    rate: {
-      family: "gpt",
-      inputPerMTok: 8.0,
-      cacheWritePerMTok: 8.0,
-      cacheReadPerMTok: 2.0,
-      outputPerMTok: 32.0,
-    },
-  },
-  {
-    match: /gpt-6.*luna|gpt-5-nano|gpt-4o-mini/i,
-    rate: {
-      family: "gpt",
-      inputPerMTok: 0.1,
-      cacheWritePerMTok: 0.1,
-      cacheReadPerMTok: 0.025,
-      outputPerMTok: 0.5,
-    },
-  },
-  {
-    match: /gpt-6|codex|gpt-5|o3|o4-mini|gpt-4o/i,
-    rate: {
-      family: "gpt",
-      inputPerMTok: 2.0,
-      cacheWritePerMTok: 2.0,
-      cacheReadPerMTok: 0.5,
-      outputPerMTok: 10.0,
-    },
-  },
-  // GLM / DeepSeek / Qwen / Kimi / Gemini
-  {
-    match: /glm/i,
-    rate: {
-      family: "glm",
-      inputPerMTok: 0.6,
-      cacheWritePerMTok: 0.6,
-      cacheReadPerMTok: 0.15,
-      outputPerMTok: 2.2,
-    },
-  },
-  {
-    match: /deepseek/i,
-    rate: {
-      family: "deepseek",
-      inputPerMTok: 0.3,
-      cacheWritePerMTok: 0.3,
-      cacheReadPerMTok: 0.03,
-      outputPerMTok: 1.2,
-    },
-  },
-  {
-    match: /kimi|moonshot/i,
-    rate: {
-      family: "kimi",
-      inputPerMTok: 0.6,
-      cacheWritePerMTok: 0.6,
-      cacheReadPerMTok: 0.15,
-      outputPerMTok: 2.5,
-    },
-  },
+  // Anthropic. Cache writes are the 5-minute rate; 1-hour writes cost 2x input.
+  { match: /claude-(fable|mythos)-5-2/i, rate: rate("claude", 8, 10, 0.2, 40) },
+  { match: /claude-(fable|mythos)-5-1/i, rate: rate("claude", 10, 12.5, 0.25, 50) },
+  { match: /claude-(fable|mythos)/i, rate: rate("claude", 10, 12.5, 1, 50) },
+  { match: /claude-opus-5-5/i, rate: rate("claude", 4, 5, 0.2, 20) },
+  { match: /claude-opus-(5|4-[5-9])(?!\d)/i, rate: rate("claude", 5, 6.25, 0.5, 25) },
+  { match: /claude.*opus/i, rate: rate("claude", 15, 18.75, 1.5, 75) },
+  { match: /claude-sonnet-5-5/i, rate: rate("claude", 2, 2.5, 0.1, 10) },
+  { match: /claude-sonnet-5/i, rate: rate("claude", 2, 2.5, 0.2, 10) },
+  { match: /claude.*sonnet/i, rate: rate("claude", 3, 3.75, 0.3, 15) },
+  { match: /claude-haiku-5/i, rate: rate("claude", 0.1, 0.125, 0.01, 0.5) },
+  { match: /claude-haiku-4-5/i, rate: rate("claude", 1, 1.25, 0.1, 5) },
+  { match: /claude.*haiku/i, rate: rate("claude", 0.8, 1, 0.08, 4) },
+  // OpenAI
+  { match: /gpt-6\.2-astra/i, rate: rate("gpt", 8, 10, 0.4, 40) },
+  { match: /gpt-6.*astra/i, rate: rate("gpt", 10, 12.5, 1, 50) },
+  { match: /gpt-6.*luna/i, rate: rate("gpt", 0.1, 0.125, 0.01, 0.5) },
+  { match: /gpt-6.*terra/i, rate: rate("gpt", 1, 1.25, 0.05, 5) },
+  { match: /gpt-6\.[12]/i, rate: rate("gpt", 2, 2.5, 0.1, 10) },
+  { match: /gpt-6/i, rate: rate("gpt", 2, 2.5, 0.2, 10) },
+  { match: /gpt-5\.6-luna/i, rate: rate("gpt", 0.2, 0.25, 0.02, 1.2) },
+  { match: /gpt-5\.6-terra/i, rate: rate("gpt", 2, 2.5, 0.2, 12) },
+  { match: /gpt-5\.[56]/i, rate: rate("gpt", 5, 6.25, 0.5, 30) },
+  { match: /gpt-5\.4-mini/i, rate: rate("gpt", 0.75, 0.75, 0.075, 4.5) },
+  { match: /gpt-5\.4/i, rate: rate("gpt", 2.5, 2.5, 0.25, 15) },
+  { match: /gpt-5\.[23]/i, rate: rate("gpt", 1.75, 1.75, 0.175, 14) },
+  { match: /gpt-5-mini/i, rate: rate("gpt", 0.25, 0.25, 0.025, 2) },
+  { match: /gpt-5-nano/i, rate: rate("gpt", 0.05, 0.05, 0.005, 0.4) },
+  { match: /gpt-5/i, rate: rate("gpt", 1.25, 1.25, 0.125, 10) },
+  // Other vendors (Claude Code can be routed to these)
+  { match: /glm-5\.3-flash/i, rate: rate("glm", 0.15, 0.15, 0.03, 0.5) },
+  { match: /glm-5/i, rate: rate("glm", 1.4, 1.4, 0.26, 4.4) },
+  { match: /glm/i, rate: rate("glm", 0.6, 0.6, 0.11, 2.2) },
+  { match: /deepseek.*pro/i, rate: rate("deepseek", 1.32, 1.32, 0.044, 3.96) },
+  { match: /deepseek/i, rate: rate("deepseek", 0.3, 0.3, 0.006, 1.2) },
+  { match: /kimi-k3\.1/i, rate: rate("kimi", 2, 2, 0.2, 10) },
+  { match: /kimi-k3/i, rate: rate("kimi", 3, 3, 0.3, 15) },
+  { match: /kimi|moonshot/i, rate: rate("kimi", 0.95, 0.95, 0.16, 4) },
   {
     match: /qwen/i,
     rate: {
@@ -180,13 +102,7 @@ const DEFAULT_CLAUDE_RATE: ModelApiRate = {
   outputPerMTok: 15.0,
 };
 
-const DEFAULT_GPT_RATE: ModelApiRate = {
-  family: "gpt",
-  inputPerMTok: 2.0,
-  cacheWritePerMTok: 2.0,
-  cacheReadPerMTok: 0.5,
-  outputPerMTok: 10.0,
-};
+const DEFAULT_GPT_RATE: ModelApiRate = rate("gpt", 2, 2.5, 0.1, 10);
 
 export function resolveModelRate(
   model: string,
@@ -206,14 +122,19 @@ export function computeTurnApiCostUSD(
   tokens: {
     inputTokens: number;
     cacheCreationTokens: number;
+    /** Subset of cacheCreationTokens written with a 1-hour TTL (2x input price) */
+    cacheCreation1hTokens?: number;
     cacheReadTokens: number;
     outputTokens: number;
   }
 ): { family: ModelFamily; costUSD: number } {
   const rate = resolveModelRate(model, defaultFamily);
+  const write1h = tokens.cacheCreation1hTokens ?? 0;
   const costUSD =
     (tokens.inputTokens / 1_000_000) * rate.inputPerMTok +
-    (tokens.cacheCreationTokens / 1_000_000) * rate.cacheWritePerMTok +
+    ((tokens.cacheCreationTokens - write1h) / 1_000_000) *
+      rate.cacheWritePerMTok +
+    (write1h / 1_000_000) * rate.inputPerMTok * 2 +
     (tokens.cacheReadTokens / 1_000_000) * rate.cacheReadPerMTok +
     (tokens.outputTokens / 1_000_000) * rate.outputPerMTok;
   return { family: rate.family, costUSD };

@@ -32,7 +32,7 @@ function formatAgentLine(label: string, summary: AgentSummary): string {
     return `${padded} 0 sessions · no local logs in window`;
   }
   const cachedTotal = summary.cacheReadTokens + summary.cacheCreationTokens;
-  return `${padded} ${summary.sessions} sessions · ${formatTokensCompact(summary.totalInputTokens)} input (${formatTokensCompact(cachedTotal)} cached) · ${formatTokensCompact(summary.outputTokens)} output`;
+  return `${padded} ${summary.sessions} sessions · ${summary.userMessages} messages · ${formatTokensCompact(summary.totalInputTokens)} input (${formatTokensCompact(cachedTotal)} cached) · ${formatTokensCompact(summary.outputTokens)} output`;
 }
 
 function padRight(str: string, width: number): string {
@@ -86,7 +86,7 @@ export function renderTerminalTable(
 
   const colPlan = 29;
   const colPrice = 11;
-  const colLimit = 46;
+  const colLimit = 54;
 
   lines.push(
     `${padRight("Plan", colPlan)} ${padRight("Price/mo", colPrice)} ${padRight("Would you hit the limit?", colLimit)} Verdict`
@@ -111,6 +111,9 @@ export function renderTerminalTable(
   }
   lines.push(
     `API pay-as-you-go equivalent: ≈ $${apiPayAsYouGoMonthlyUSD.toFixed(2)}/mo · Data: coding-plans v${report.dataVersion} (verified ${report.dataVerifiedOn})`
+  );
+  lines.push(
+    "Checks usage allowances only. Confirm the plan includes the models you use."
   );
   if (!options.showAll && rows.length < evaluations.length) {
     lines.push(

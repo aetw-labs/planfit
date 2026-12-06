@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`npx planfit` reads your real Claude Code and Codex usage from your own machine, replays the last 30 days against every AI coding plan, and tells you the cheapest plan that would not have run out.
+`npx planfit` reads your real Claude Code and Codex usage from your own machine, replays the last 30 days against AI coding plans, and tells you the cheapest plan with published limits that would not have run out.
 
 ```bash
 npx planfit
@@ -10,24 +10,25 @@ npx planfit
 
 ```text
 planfit — last 30 days (Nov 6 – Dec 6)
-Claude Code: 48 sessions · 42.1M input (39.4M cached) · 0.8M output
-Codex:       19 sessions · 11.6M input (10.2M cached) · 0.3M output
+Claude Code: 48 sessions · 214 messages · 73.3M input (73.3M cached) · 1.0M output
+Codex:       19 sessions · 86 messages · 28.0M input (24.6M cached) · 332.3K output
 
-Plan                          Price/mo    Would you hit the limit?                       Verdict
-----------------------------------------------------------------------------------------------------------
-GitHub Copilot Pro+           $39         never (58% of $70 pool)                        ✅ cheapest fit
-GitHub Copilot Max            $100        never (20% of $200 pool)                       ✅ fits
-Codex Plus                    $20         on 4 days if 17/5h cap (peak 29; range 17–180) ⚠️ borderline
-GitHub Copilot Pro            $10         on 14 of 30 days (271% of $15 pool)            ⚠️ too small
-Claude Code Pro               $20         limit not published                            — not published
-Claude Code Max               $100        limit not published                            — not published
-API pay-as-you-go             ≈ $40.65    n/a                                            reference
+Plan                          Price/mo    Would you hit the limit?                               Verdict
+----------------------------------------------------------------------------------------------------------------
+GLM Coding Plan Lite          $18         never (peak 34%, on GLM-5.4)                           ✅ cheapest fit
+GitHub Copilot Pro+           $39         never (58% of $70 pool)                                ✅ fits
+Codex Plus                    $20         up to 1 of 30 days (peak 24 msgs/5h, est. 17–180)      ⚠️ borderline
+GitHub Copilot Pro            $10         on 16 of 30 days (273% of $15 pool)                    ⚠️ too small
+Claude Code Pro               $20         limit not published                                    — not published
+API pay-as-you-go             ≈ $40.88    n/a                                                    reference
 
-Cheapest plan with published limits that fits: GitHub Copilot Pro+ ($39/mo).
-API pay-as-you-go equivalent: ≈ $40.65/mo · Data: coding-plans v2026.12.6 (verified 2026-12-06)
+Cheapest plan with published limits that fits: GLM Coding Plan Lite ($18/mo).
+API pay-as-you-go equivalent: ≈ $40.88/mo · Data: coding-plans v2026.12.6 (verified 2026-12-06)
 ```
 
-**Privacy:** 100% read-only and offline by default. `planfit` reads only token counts and timestamps from `~/.claude/projects` and `~/.codex/sessions`—it never uploads logs and never reads or writes prompt text or file names (even on `--card` share images).
+<sub>Output from generated sample logs, with some rows removed.</sub>
+
+**Privacy:** 100% read-only and offline by default. `planfit` reads the logs in `~/.claude/projects` and `~/.codex/sessions` on your machine and keeps only token counts, model names, session IDs and timestamps. It never uploads logs, and prompt text and file names never appear in its output (including `--card` images).
 
 ---
 
@@ -54,9 +55,22 @@ Environment variables respected automatically:
 Several vendors (including Anthropic on Claude Pro/Max/Ultra, Cursor, Windsurf, and Google Antigravity) enforce rolling 5-hour or weekly usage caps without publishing numeric token thresholds.
 
 Rather than invent guesses, `planfit`:
-1. Simulates exact rolling/monthly limits wherever a vendor publishes numbers (via [`coding-plans`](https://github.com/aetw-labs/coding-plans)).
-2. Marks unpublished caps honestly as `limit not published`.
-3. Computes your **exact API pay-as-you-go monthly equivalent (`≈ $X/mo`)** from per-turn uncached input, cache write, cache read, and output token counts—so you can immediately compare a $20, $100, or $200 subscription against your raw token value.
+1. Simulates limits only where a vendor publishes numbers (via [`coding-plans`](https://github.com/aetw-labs/coding-plans)).
+2. Marks unpublished caps as `limit not published`.
+3. Estimates your **API pay-as-you-go monthly equivalent (`≈ $X/mo`)** from uncached input, cache write, cache read, and output token counts, so you can compare a subscription with the list price of the same tokens.
+
+## How Each Limit Is Checked
+
+| Plan | Method |
+|---|---|
+| GitHub Copilot | Your usage at API list prices against the monthly credit pool. |
+| GLM Coding Plan | Your tokens converted with [Z.ai's credit formula](https://docs.z.ai/devpack/overview) at GLM-5.4 rates, against the 5-hour and weekly allowances. |
+| Codex Plus | Messages you sent in any 5 hours against OpenAI's estimated range for GPT-6.2 Sol. OpenAI says these are not fixed limits, and weekly limits may also apply, so the best verdict is `likely fits`. |
+
+Things to know:
+- `planfit` checks allowances only. It assumes the same token counts on every plan and does not check that a plan includes the models you use.
+- Claude Code and Codex usage are added together, as if you moved all of it to one plan.
+- API prices are list prices. Long-context surcharges and batch discounts are not included.
 
 ---
 
@@ -79,7 +93,8 @@ interface SimulationReport {
     byAgent: Record<"claude-code" | "codex", AgentSummary>;
     totals: {
       sessions: number;
-      turns: number;
+      userMessages: number;         // Messages you sent
+      turns: number;                // Model calls
       totalInputTokens: number;
       uncachedInputTokens: number;
       cacheCreationTokens: number;
@@ -103,6 +118,7 @@ interface SimulationReport {
     verdict:
       | "cheapest_fit"
       | "fits"
+      | "likely_fits"
       | "borderline"
       | "too_small"
       | "limit_not_published"

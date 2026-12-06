@@ -13,6 +13,7 @@ export interface UsageProfile {
   byAgent: Record<AgentKind, AgentSummary>;
   totals: {
     sessions: number;
+    userMessages: number;
     turns: number;
     totalInputTokens: number;
     uncachedInputTokens: number;
@@ -33,6 +34,7 @@ function emptyAgentSummary(agent: AgentKind): AgentSummary {
   return {
     agent,
     sessions: 0,
+    userMessages: 0,
     turns: 0,
     totalInputTokens: 0,
     uncachedInputTokens: 0,
@@ -70,6 +72,7 @@ export function buildUsageProfile(
     const totalTokens = totalInput + ev.outputTokens;
 
     sum.turns += 1;
+    if (ev.startsUserMessage) sum.userMessages += 1;
     sum.totalInputTokens += totalInput;
     sum.uncachedInputTokens += ev.inputTokens;
     sum.cacheCreationTokens += ev.cacheCreationTokens;
@@ -128,6 +131,8 @@ export function buildUsageProfile(
     byAgent: summaries,
     totals: {
       sessions: totalSessions,
+      userMessages:
+        summaries["claude-code"].userMessages + summaries.codex.userMessages,
       turns: totalTurns,
       totalInputTokens,
       uncachedInputTokens,
@@ -214,4 +219,38 @@ export function computeMonthlyUsdCapBreaches(
     hitDays: [...hitDaySet].sort(),
     usedUSDPer30d: totalUsd,
   };
+}
+
+/** Days a credit allowance runs out, over a rolling window and 7-day cycles. */
+export function computeCreditBreaches(
+  events: UsageEvent[],
+  creditsFor: (event: UsageEvent) => number,
+  caps: { hours: number; rolling: number; weekly: number },
+  sinceMs: number
+): { hitDays: string[]; peakRolling: number; peakWeekly: number } {
+  const windowMs = caps.hours * 3600 * 1000;
+  const weekMs = 7 * 24 * 3600 * 1000;
+  const credits = events.map(creditsFor);
+  const weekly = new Map<number, number>();
+  const hitDays = new Set<string>();
+  let left = 0;
+  let rolling = 0;
+  let peakRolling = 0;
+  let peakWeekly = 0;
+
+  events.forEach((ev, i) => {
+    rolling += credits[i];
+    while (ev.timestampMs - events[left].timestampMs > windowMs) {
+      rolling -= credits[left];
+      left += 1;
+    }
+    const week = Math.floor((ev.timestampMs - sinceMs) / weekMs);
+    const weekTotal = (weekly.get(week) ?? 0) + credits[i];
+    weekly.set(week, weekTotal);
+    peakRolling = Math.max(peakRolling, rolling);
+    peakWeekly = Math.max(peakWeekly, weekTotal);
+    if (rolling > caps.rolling || weekTotal > caps.weekly) hitDays.add(ev.day);
+  });
+
+  return { hitDays: [...hitDays].sort(), peakRolling, peakWeekly };
 }

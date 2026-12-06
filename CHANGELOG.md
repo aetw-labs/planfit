@@ -2,6 +2,18 @@
 
 All notable changes to `planfit` will be documented in this file.
 
+## [0.1.2] - 2026-12-06
+
+### Fixed
+- Codex Plus is checked against the messages you send, not every model call. One message can trigger dozens of calls, so 0.1.1 reported far too many limit hits. The result is now labeled as an estimate, because OpenAI publishes a range and not a fixed cap.
+- Corrected API prices for Claude, GPT, GLM, Kimi and DeepSeek models, including cache reads.
+- Claude 1-hour cache writes are priced at 2x input instead of the 5-minute rate, and Codex cache writes are counted.
+- The share card no longer wraps the API price when the plan name is long.
+
+### Added
+- GLM Coding Plan simulation (5-hour and weekly credits) using the credit formula Z.ai publishes, at GLM-5.4 rates.
+- `userMessages` in the JSON totals, and a `likely_fits` verdict.
+
 ## [0.1.1] - 2026-12-06
 
 ### Fixed
