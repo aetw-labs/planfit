@@ -1,0 +1,72 @@
+{
+  "name": "planfit",
+  "version": "0.1.0",
+  "description": "Replay your local Claude Code and Codex usage against every AI coding plan and find the cheapest one that fits.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Brian Weerasinghe <brian@aieatingtheworld.com> (https://github.com/brianweerasinghe)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aetw-labs/planfit.git"
+  },
+  "homepage": "https://github.com/aetw-labs/planfit#readme",
+  "bugs": {
+    "url": "https://github.com/aetw-labs/planfit/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "ai-coding",
+    "token-usage",
+    "ccusage",
+    "pricing",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "planfit": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./readers": {
+      "types": "./dist/readers/index.d.ts",
+      "default": "./dist/readers/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "assets",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx}\" \"tests/**/*.ts\"",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "coding-plans": "^2026.12.6",
+    "satori": "^0.12.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^20.17.0",
+    "eslint": "^9.17.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.0",
+    "vitest": "^2.1.8"
+  }
+}

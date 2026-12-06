@@ -1,0 +1,28 @@
+name: My logs aren't read
+description: Report a Claude Code or Codex log format change or missing usage counts
+labels: ["bug", "log-reader"]
+body:
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which coding agent?
+      options:
+        - Claude Code
+        - OpenAI Codex
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: OS, Node version, and Agent CLI version
+      placeholder: e.g. macOS 15.4, Node 22.14, claude 2.x / codex 0.x
+    validations:
+      required: true
+  - type: textarea
+    id: redacted_sample
+    attributes:
+      label: Redacted JSONL shape (NEVER paste prompts or file paths)
+      description: Paste only the JSON keys / usage structure (remove all message content and paths).
+    validations:
+      required: true
