@@ -21,6 +21,23 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
-      - run: npm publish --provenance --access public
+      - name: Check npm version status
+        id: check-npm
+        run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "${{ github.event_name }}" = "release" ] && [ "${{ github.ref_name }}" != "v${PKG_VERSION}" ]; then
+            echo "::error::Release tag ${{ github.ref_name }} does not match package.json version v${PKG_VERSION}."
+            exit 1
+          fi
+          PUBLISHED=$(npm view "${PKG_NAME}@${PKG_VERSION}" version --registry=https://registry.npmjs.org --userconfig=/dev/null 2>/dev/null || true)
+          if [ "$PUBLISHED" = "$PKG_VERSION" ]; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping publish."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check-npm.outputs.already_published != 'true'
+        run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
