@@ -292,7 +292,38 @@ describe("Simulator, terminal table, and offline PNG card", () => {
     expect(glm.find((e) => e.planName === "Pro")?.verdict).toBe("fits");
   });
 
+  it("ranks by effective monthly price when annual billing is requested", () => {
+    const event = { ...makeEvent(sinceMs, true), apiCostUSD: 1.25 };
+    const profile = buildUsageProfile([event], {
+      days: 30,
+      sinceMs,
+      untilMs,
+    });
+    const plan = dataset.plans.find((p) => p.id === "github-copilot-pro")!;
+    const plans = [
+      { ...plan, id: "monthly", priceMonthlyUSD: 10, priceMonthlyAnnualUSD: null },
+      { ...plan, id: "discounted", priceMonthlyUSD: 12, priceMonthlyAnnualUSD: 8.5 },
+    ];
+    const data = { ...dataset, plans };
+    const annual = simulatePlans(data, profile, sinceMs, { annual: true });
+
+    expect(annual.cheapestPublishedFit).toMatchObject({
+      planId: "discounted",
+      priceMonthlyUSD: 8.5,
+      priceLabel: "$8.50",
+    });
+    expect(annual.evaluations.find((e) => e.planId === "monthly")?.priceMonthlyUSD).toBe(10);
+    expect(renderTerminalTable(annual)).toContain("annual billing");
+    const monthly = simulatePlans(data, profile, sinceMs);
+    expect(monthly.cheapestPublishedFit?.planId).toBe("monthly");
+    expect(monthly).not.toHaveProperty("annualPricing");
+    expect(monthly.apiPayAsYouGoMonthlyUSD).toBe(1.25);
+    expect(annual.apiPayAsYouGoMonthlyUSD).toBe(1.25);
+  });
+
   it("parses CLI flags cleanly", () => {
+    expect(parseCliArgs([]).annual).toBe(false);
+    expect(parseCliArgs(["--annual"]).annual).toBe(true);
     const opts = parseCliArgs(["--days", "7", "--json", "--card", "out.png"]);
     expect(opts.days).toBe(7);
     expect(opts.json).toBe(true);

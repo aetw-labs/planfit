@@ -137,7 +137,7 @@ export async function renderUsageCardPng(
               letterSpacing: "0.06em",
             }}
           >
-            {`NPX PLANFIT · LAST ${profile.days} DAYS (${profile.sinceIso} -> ${profile.untilIso})`}
+            {`NPX PLANFIT${report.annualPricing ? " · ANNUAL RATES" : ""} · LAST ${profile.days} DAYS (${profile.sinceIso} -> ${profile.untilIso})`}
           </div>
           <div
             style={{

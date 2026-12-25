@@ -88,6 +88,9 @@ export function renderTerminalTable(
   const colPrice = 11;
   const colLimit = 54;
 
+  if (report.annualPricing) {
+    lines.push("Prices reflect annual billing where available, shown per month.");
+  }
   lines.push(
     `${padRight("Plan", colPlan)} ${padRight("Price/mo", colPrice)} ${padRight("Would you hit the limit?", colLimit)} Verdict`
   );

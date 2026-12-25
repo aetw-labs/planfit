@@ -37,6 +37,7 @@ export interface PlanEvaluation {
 
 export interface SimulationReport {
   generatedAt: string;
+  annualPricing?: boolean;
   dataVersion: string;
   dataVerifiedOn: string;
   profile: Omit<UsageProfile, "events">;
@@ -247,11 +248,18 @@ function verdictLabelFor(verdict: PlanFitVerdictKind): string {
 export function simulatePlans(
   dataset: CodingPlansDataset,
   profile: UsageProfile,
-  sinceMs: number
+  sinceMs: number,
+  options: { annual?: boolean } = {}
 ): SimulationReport {
   const rawEvaluations: Array<Omit<PlanEvaluation, "verdictLabel">> = [];
 
-  for (const plan of dataset.plans) {
+  for (const source of dataset.plans) {
+    const plan = options.annual
+      ? {
+          ...source,
+          priceMonthlyUSD: source.priceMonthlyAnnualUSD ?? source.priceMonthlyUSD,
+        }
+      : source;
     const isPayg = plan.limits.windows.some((w) => w.kind === "pay-as-you-go");
     if (isPayg) {
       const monthScale = 30 / Math.max(1, profile.days);
@@ -375,6 +383,7 @@ export function simulatePlans(
 
   return {
     generatedAt: new Date().toISOString(),
+    ...(options.annual && { annualPricing: true }),
     dataVersion: dataset.version,
     dataVerifiedOn: dataset.verifiedOn,
     profile: profileSummary,
