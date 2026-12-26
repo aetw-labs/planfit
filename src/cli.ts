@@ -18,6 +18,7 @@ export interface CliOptions {
   cardPath: string | null;
   refresh: boolean;
   showAll: boolean;
+  annual: boolean;
   help: boolean;
   version: boolean;
 }
@@ -29,6 +30,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     cardPath: null,
     refresh: false,
     showAll: false,
+    annual: false,
     help: false,
     version: false,
   };
@@ -45,6 +47,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
       opts.refresh = true;
     } else if (arg === "--all") {
       opts.showAll = true;
+    } else if (arg === "--annual") {
+      opts.annual = true;
     } else if (arg === "--days" || arg === "-d") {
       const val = Number(argv[i + 1]);
       if (!Number.isFinite(val) || val <= 0 || val > 365) {
@@ -87,6 +91,7 @@ Options:
   --json           Output full machine-readable JSON report
   --card [path]    Write a 1200x630 PNG usage card (default: ./planfit-card.png)
   --all            Show every vendor tier in the terminal table
+  --annual         Use effective monthly prices for annual billing where available
   --refresh        Fetch latest plans.json from github.com/aetw-labs/coding-plans
   -h, --help       Show this help text
   -v, --version    Show planfit and coding-plans versions
@@ -133,7 +138,7 @@ async function run(): Promise<void> {
     sinceMs,
     untilMs,
   });
-  const report = simulatePlans(dataset, profile, sinceMs);
+  const report = simulatePlans(dataset, profile, sinceMs, { annual: opts.annual });
 
   if (opts.cardPath) {
     const target = resolve(process.cwd(), opts.cardPath);

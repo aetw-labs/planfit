@@ -39,10 +39,13 @@ npx planfit                  # Replay the last 30 days (offline, bundled coding-
 npx planfit --days 7         # Replay the last 7 days (supports any 1–365 day window)
 npx planfit --days 90        # Replay the last 90 days
 npx planfit --all            # Show every tier across all 11 vendors in coding-plans
+npx planfit --annual         # Rank by the monthly equivalent of annual billing when available
 npx planfit --card           # Save a 1200x630 shareable PNG summary to ./planfit-card.png
 npx planfit --json           # Print machine-readable JSON (schema below)
 npx planfit --refresh        # Fetch the latest plans.json from github.com/aetw-labs/coding-plans
 ```
+
+`--annual` uses each plan's effective monthly price for an annual subscription. Plans without an annual price keep their monthly price. Usage limits and pay-as-you-go estimates stay the same.
 
 Environment variables respected automatically:
 - `CLAUDE_CONFIG_DIR` (supports comma-separated paths; defaults to `~/.claude/projects`)
@@ -78,6 +81,7 @@ Things to know:
 
 ```ts
 interface SimulationReport {
+  annualPricing?: boolean;         // true when --annual is passed
   generatedAt: string;              // ISO-8601 timestamp
   dataVersion: string;              // coding-plans calendar version, e.g. "2026.12.6"
   dataVerifiedOn: string;           // Oldest verifiedOn date across vendors, e.g. "2026-12-06"
